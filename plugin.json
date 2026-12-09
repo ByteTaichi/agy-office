@@ -1,0 +1,18 @@
+{
+  "name": "agy-office",
+  "displayName": "AGY Office",
+  "version": "1.0.0",
+  "author": {
+    "name": "windyrua",
+    "url": "https://github.com/windyrua"
+  },
+  "homepage": "https://github.com/windyrua/agy-office",
+  "repository": "https://github.com/windyrua/agy-office",
+  "description": "Right-sidebar live preview, auto-refresh, and human-AI co-editing (selection-to-chat context) for Excel (.xlsx/.xls/.ods), Word (.docx/.doc/.odt), and PowerPoint (.pptx/.ppt/.odp) in Antigravity — powered by Univer, docx-preview, and zero-idle-port architecture.",
+  "logo": "assets/logo.svg",
+  "suggestedPrompts": [
+    "帮我润色当前在右侧预览里选中的内容",
+    "检查 AGY Office 插件的运行状态与缓存",
+    "把右侧选中的表格数据整理成摘要并回写"
+  ]
+}

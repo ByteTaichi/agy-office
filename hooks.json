@@ -1,0 +1,23 @@
+{
+  "agy-office-coedit": {
+    "PostToolUse": [
+      {
+        "matcher": "run_command|write_file|edit_file",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node ./scripts/notify-refresh.mjs",
+            "timeout": 5
+          }
+        ]
+      }
+    ],
+    "PreInvocation": [
+      {
+        "type": "command",
+        "command": "node ./scripts/inject-selection.mjs",
+        "timeout": 5
+      }
+    ]
+  }
+}

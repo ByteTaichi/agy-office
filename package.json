@@ -1,0 +1,17 @@
+{
+  "name": "agy-office",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Right-sidebar live preview, auto-refresh, and human-AI co-editing for Excel, Word, and PowerPoint in Antigravity.",
+  "license": "Apache-2.0",
+  "homepage": "https://github.com/windyrua/agy-office",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/windyrua/agy-office.git"
+  },
+  "scripts": {
+    "setup": "node scripts/setup.mjs",
+    "build:viewer": "npm --prefix sidecars/office_daemon run build:viewer"
+  }
+}

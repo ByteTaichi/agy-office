@@ -1,0 +1,13 @@
+{
+  "command": "node",
+  "args": [
+    "main.mjs"
+  ],
+  "env": {
+    "NODE_USE_ENV_PROXY": "0"
+  },
+  "restart_policy": "always",
+  "display_name": "AGY Office",
+  "description": "Lazy on-demand right-sidebar preview & human-AI co-editing sidecar for Excel, Word, and PowerPoint.",
+  "has_web_ui": false
+}

@@ -1,0 +1,92 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <link rel="icon" href="data:," />
+  <title>AGY Office Preview</title>
+  <link rel="stylesheet" href="/assets/__AGY_ENTRY__.css?token=__AGY_TOKEN__&v=__AGY_ASSET_VER__" />
+</head>
+<body data-kind="__AGY_ENTRY__">
+  <div id="aoRoot" class="ao-root">
+    <header class="ao-bar">
+      <div class="ao-left">
+        <span id="aoBadge" class="ao-badge">OFFICE</span>
+        <span id="aoName" class="ao-name" title="">加载中…</span>
+        <span id="aoMeta" class="ao-meta"></span>
+        <span id="aoLive" class="ao-live" title="文件修改后自动刷新（支持大模型编辑与外部保存）">
+          <span class="ao-dot"></span>
+          <span id="aoLiveText">自动刷新</span>
+        </span>
+      </div>
+      <div class="ao-tools">
+        <span id="aoHint" class="ao-hint" style="display:none"></span>
+
+        <div id="aoSegPrint" class="ao-seg" style="display:none" role="group" aria-label="视图切换">
+          <button id="aoModePrimary" type="button" class="ao-btn active">文档</button>
+          <button id="aoModePrint" type="button" class="ao-btn">打印</button>
+        </div>
+
+        <div id="aoSegPpt" class="ao-seg" style="display:none" role="group" aria-label="演示模式">
+          <button id="aoPptScroll" type="button" class="ao-btn">连续</button>
+          <button id="aoPptDeck" type="button" class="ao-btn active">单页</button>
+        </div>
+
+        <div id="aoZoomGroup" class="ao-zoom" style="display:none">
+          <button id="aoZoomOut" type="button" class="ao-btn" title="缩小">−</button>
+          <span id="aoZoomPct" class="ao-meta">100%</span>
+          <button id="aoZoomIn" type="button" class="ao-btn" title="放大">+</button>
+        </div>
+
+        <button id="aoOutlineBtn" type="button" class="ao-btn" style="display:none" title="显示/隐藏章节大纲">大纲</button>
+        <button id="aoNotesBtn" type="button" class="ao-btn" style="display:none" title="显示/隐藏演讲者备注">备注</button>
+        <button id="aoCopyBtn" type="button" class="ao-btn" style="display:none" title="复制当前选中内容">复制选区</button>
+        <button id="aoRefresh" type="button" class="ao-btn" title="重新读取本地文件">刷新</button>
+        <button id="aoReveal" type="button" class="ao-btn" title="在 Finder 中显示">Finder</button>
+        <button id="aoOpen" type="button" class="ao-btn" title="用系统默认应用打开">打开</button>
+      </div>
+    </header>
+
+    <main class="ao-main">
+      <section id="aoExcelWrap" class="ao-stage-fill" style="display:none">
+        <div id="univerContainer" class="ao-univer-host"></div>
+      </section>
+
+      <section id="aoWordWrap" class="ao-word-wrap" style="display:none">
+        <aside id="aoWordOutline" class="ao-outline" style="display:none"></aside>
+        <div id="aoWordScroll" class="ao-word-scroll">
+          <div id="aoWordCanvas" class="ao-word-canvas"></div>
+        </div>
+      </section>
+
+      <section id="aoPptWrap" class="ao-ppt-wrap" style="display:none">
+        <div id="aoPptBanner" class="ao-banner" style="display:none"></div>
+        <div id="aoPptStage" class="ao-ppt-stage"></div>
+        <div id="aoPptThumbs" class="ao-thumbs" style="display:none"></div>
+      </section>
+
+      <section id="aoPrintWrap" class="ao-print-wrap" style="display:none">
+        <div id="aoPrintStage" class="ao-print-stage"></div>
+      </section>
+
+      <div id="aoOverlay" class="ao-overlay">
+        <div class="ao-spinner"></div>
+        <div id="aoOverlayText" class="ao-overlay-text">正在加载文档…</div>
+      </div>
+    </main>
+
+    <div id="aoToast" class="ao-toast" role="status" aria-live="polite"></div>
+
+    <div id="aoLightbox" class="ao-lb" role="dialog" aria-modal="true">
+      <img id="aoLbImg" alt="全屏预览" />
+      <div class="ao-lb-bar">
+        <button id="aoLbPrev" type="button" class="ao-lb-btn">← 上一页</button>
+        <span id="aoLbInfo"></span>
+        <button id="aoLbNext" type="button" class="ao-lb-btn">下一页 →</button>
+        <button id="aoLbClose" type="button" class="ao-lb-btn">关闭 (Esc)</button>
+      </div>
+    </div>
+  </div>
+  <script type="module" src="/assets/__AGY_ENTRY__.js?token=__AGY_TOKEN__&v=__AGY_ASSET_VER__"></script>
+</body>
+</html>

@@ -1,0 +1,9 @@
+node_modules/
+.DS_Store
+*.log
+__pycache__/
+*.pyc
+.tmp/
+tmp/
+dist-test/
+sidecars/office_daemon/viewer/dist/
