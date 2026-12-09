@@ -36,6 +36,177 @@ let listenersAttached = false;
 let hasUserSelected = false;
 let selEmitTimer = null;
 let lastEmittedSelKey = '';
+let isProgrammaticUpdate = false;
+const pendingEdits = new Map(); // `${sheetName}\0${ref}` -> { sheetName, ref, r, c, v, f }
+let saveTimer = null;
+let saveInFlight = false;
+let readonlyWarned = false;
+
+function isWritableExcelFile() {
+  return /\.(xlsx|xlsm)$/i.test(String(currentDoc?.filePath || ''));
+}
+
+function extractRichTextFromCellData(cd) {
+  const ds = cd?.p?.body?.dataStream;
+  if (typeof ds === 'string') {
+    return ds.replace(/\r\n$/, '').replace(/\r/g, '\n');
+  }
+  if (cd?.v === null || cd?.v === undefined) return null;
+  return cd.v;
+}
+
+function updateLocalDocSnapshot(sheetName, r, c, cellData) {
+  try {
+    const sheets = currentDoc?.univerData?.sheets;
+    if (!sheets) return;
+    const targetSheet = Object.values(sheets).find((s) => s?.name === sheetName);
+    if (!targetSheet) return;
+    if (!targetSheet.cellData) targetSheet.cellData = {};
+    if (!targetSheet.cellData[r]) targetSheet.cellData[r] = {};
+    if (cellData === null || cellData === undefined) {
+      delete targetSheet.cellData[r][c];
+    } else {
+      const prev = targetSheet.cellData[r][c] || {};
+      targetSheet.cellData[r][c] = { ...prev, ...cellData };
+    }
+  } catch {}
+}
+
+async function flushPendingEdits({ showSuccessToast = false, useBeacon = false } = {}) {
+  clearTimeout(saveTimer);
+  saveTimer = null;
+  if (!pendingEdits.size || !currentDoc?.filePath) return { ok: true, saved: 0 };
+
+  if (!isWritableExcelFile()) {
+    pendingEdits.clear();
+    if (!readonlyWarned) {
+      readonlyWarned = true;
+      showToast('当前格式为只读预览，仅 .xlsx / .xlsm 支持自动保存');
+    }
+    return { ok: false, readonly: true };
+  }
+
+  const batch = [...pendingEdits.values()].map(({ sheetName, ref, v, f }) => {
+    const item = { sheetName, ref, v };
+    if (f) item.f = f;
+    return item;
+  });
+  pendingEdits.clear();
+
+  const url = apiUrl('/api/save-excel');
+  const payload = JSON.stringify({
+    token: qs.get('token') || '',
+    file: currentDoc.filePath,
+    edits: batch,
+  });
+
+  if (useBeacon && typeof navigator?.sendBeacon === 'function') {
+    try {
+      navigator.sendBeacon(url, new Blob([payload], { type: 'application/json' }));
+      return { ok: true, saved: batch.length, beacon: true };
+    } catch {}
+  }
+
+  saveInFlight = true;
+  setLiveStatus(true, '正在保存…');
+  try {
+    const resp = await fetch(url, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'x-agy-token': qs.get('token') || '',
+      },
+      body: payload,
+      keepalive: true,
+    });
+    const data = await resp.json();
+    if (!resp.ok || !data?.ok) {
+      throw new Error(data?.error || '保存失败');
+    }
+    if (currentDoc) {
+      if (data.mtimeMs) currentDoc.mtimeMs = data.mtimeMs;
+      if (data.size) currentDoc.size = data.size;
+    }
+    setLiveStatus(true, `已保存 ${fmtTime()}`);
+    if (showSuccessToast) showToast(`已保存 ${batch.length} 处修改`);
+    return data;
+  } catch (err) {
+    // Re-queue failed edits so user changes aren't silently lost
+    for (const item of batch) {
+      const k = `${item.sheetName}\0${item.ref}`;
+      if (!pendingEdits.has(k)) pendingEdits.set(k, item);
+    }
+    setLiveStatus(false, '保存失败');
+    showToast(err?.message || '自动保存失败');
+    return { ok: false, error: err?.message || '保存失败' };
+  } finally {
+    saveInFlight = false;
+    if (pendingEdits.size) scheduleAutoSave(200);
+  }
+}
+
+function scheduleAutoSave(delayMs = 180) {
+  if (!pendingEdits.size) return;
+  if (!isWritableExcelFile()) {
+    void flushPendingEdits();
+    return;
+  }
+  setLiveStatus(true, '待保存…');
+  clearTimeout(saveTimer);
+  saveTimer = setTimeout(() => {
+    saveTimer = null;
+    if (!saveInFlight) void flushPendingEdits();
+  }, delayMs);
+}
+
+function handleCellValueMutation(cmd) {
+  if (isProgrammaticUpdate || !currentDoc?.filePath) return;
+  if (cmd?.id !== 'sheet.mutation.set-range-values') return;
+  const params = cmd?.params;
+  const cellValue = params?.cellValue;
+  if (!cellValue || typeof cellValue !== 'object') return;
+
+  const wb = univerAPI?.getActiveWorkbook?.();
+  if (!wb) return;
+  let sheet = null;
+  if (params.subUnitId && typeof wb.getSheetBySheetId === 'function') {
+    try { sheet = wb.getSheetBySheetId(params.subUnitId); } catch {}
+  }
+  if (!sheet) sheet = wb.getActiveSheet?.();
+  const sheetName = sheet?.getSheetName?.() || '';
+  if (!sheetName) return;
+
+  let changedCount = 0;
+  for (const [rKey, rowObj] of Object.entries(cellValue)) {
+    const r = Number(rKey);
+    if (!Number.isInteger(r) || r < 0 || !rowObj || typeof rowObj !== 'object') continue;
+    for (const [cKey, rawCd] of Object.entries(rowObj)) {
+      const c = Number(cKey);
+      if (!Number.isInteger(c) || c < 0) continue;
+
+      // Read live cell data from Univer so we capture both rich-text `p` and formulas accurately
+      let liveCd = rawCd;
+      try {
+        const range = sheet.getRange(r, c, 1, 1);
+        const fetched = range?.getCellData?.();
+        if (fetched !== undefined) liveCd = fetched;
+      } catch {}
+
+      const ref = `${colIndexToLetters(c)}${r + 1}`;
+      const f = typeof liveCd?.f === 'string' && liveCd.f.trim() ? liveCd.f.trim() : '';
+      const v = extractRichTextFromCellData(liveCd);
+
+      pendingEdits.set(`${sheetName}\0${ref}`, { sheetName, ref, r, c, v, f });
+      updateLocalDocSnapshot(sheetName, r, c, liveCd);
+      changedCount += 1;
+    }
+  }
+
+  if (changedCount > 0) {
+    scheduleAutoSave(180);
+    if (hasUserSelected) scheduleSelectionEmit();
+  }
+}
 
 function colIndexToLetters(idx) {
   let n = Number(idx) + 1;
@@ -245,6 +416,7 @@ function buildSelectionContext() {
 
 function emitSelection(force = false) {
   if (!hasUserSelected && !force) return;
+  if (pendingEdits.size && !saveInFlight) void flushPendingEdits();
   const sel = buildSelectionContext();
   if (!sel) return;
   const key = `${sel.filePath}|${sel.sheetName}|${sel.a1Range}|${sel.cells.map((c) => `${c.ref}:${c.value}`).join('\0')}`;
@@ -279,7 +451,35 @@ function attachListeners() {
     univerAPI.Event?.SelectionChanged && univerAPI.addEvent(univerAPI.Event.SelectionChanged, () => {
       if (hasUserSelected) scheduleSelectionEmit();
     });
+    if (univerAPI.Event?.CommandExecuted && typeof univerAPI.addEvent === 'function') {
+      univerAPI.addEvent(univerAPI.Event.CommandExecuted, (cmd) => {
+        try { handleCellValueMutation(cmd); } catch {}
+      });
+    } else if (typeof univerAPI.onCommandExecuted === 'function') {
+      univerAPI.onCommandExecuted((cmd) => {
+        try { handleCellValueMutation(cmd); } catch {}
+      });
+    }
   } catch {}
+
+  // Flush any pending human edits immediately when leaving the preview to chat with AI or switch conversations
+  window.addEventListener('blur', async () => {
+    try {
+      const wb = univerAPI?.getActiveWorkbook?.();
+      if (wb?.isCellEditing?.() && typeof wb.endEditingAsync === 'function') {
+        await wb.endEditingAsync(true);
+      }
+    } catch {}
+    if (pendingEdits.size && !saveInFlight) void flushPendingEdits();
+  });
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'hidden' && pendingEdits.size) {
+      void flushPendingEdits({ useBeacon: true });
+    }
+  });
+  window.addEventListener('pagehide', () => {
+    if (pendingEdits.size) void flushPendingEdits({ useBeacon: true });
+  });
 }
 
 /**
@@ -343,23 +543,28 @@ function renderExcelDoc(prevDoc, nextDoc, restoreSheetName = '') {
   ensureUniverCreated();
   attachListeners();
 
-  if (prevDoc && tryPatchWorkbookInPlace(prevDoc, nextDoc)) {
-    return;
-  }
+  isProgrammaticUpdate = true;
+  try {
+    if (prevDoc && tryPatchWorkbookInPlace(prevDoc, nextDoc)) {
+      return;
+    }
 
-  if (currentWorkbookId) {
-    try { univerAPI.disposeUnit(currentWorkbookId); } catch {}
-    currentWorkbookId = null;
-  }
-  const unitId = `ao-wb-${Date.now()}-${++reloadSeq}`;
-  const fWorkbook = univerAPI.createWorkbook({ ...nextDoc.univerData, id: unitId });
-  currentWorkbookId = fWorkbook?.getId?.() || unitId;
+    if (currentWorkbookId) {
+      try { univerAPI.disposeUnit(currentWorkbookId); } catch {}
+      currentWorkbookId = null;
+    }
+    const unitId = `ao-wb-${Date.now()}-${++reloadSeq}`;
+    const fWorkbook = univerAPI.createWorkbook({ ...nextDoc.univerData, id: unitId });
+    currentWorkbookId = fWorkbook?.getId?.() || unitId;
 
-  if (restoreSheetName && fWorkbook) {
-    try {
-      const target = fWorkbook.getSheetByName(restoreSheetName);
-      if (target) fWorkbook.setActiveSheet(target);
-    } catch {}
+    if (restoreSheetName && fWorkbook) {
+      try {
+        const target = fWorkbook.getSheetByName(restoreSheetName);
+        if (target) fWorkbook.setActiveSheet(target);
+      } catch {}
+    }
+  } finally {
+    isProgrammaticUpdate = false;
   }
 }
 
@@ -436,6 +641,15 @@ dom.copyBtn.addEventListener('click', async () => {
 
 document.addEventListener('keydown', (e) => {
   if (handleLightboxKey(e)) return;
+  if (viewMode === 'primary' && (e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 's') {
+    e.preventDefault();
+    if (pendingEdits.size) {
+      void flushPendingEdits({ showSuccessToast: true });
+    } else {
+      showToast('所有修改均已自动保存');
+    }
+    return;
+  }
   if (viewMode === 'primary' && (e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'c') {
     if (univerAPI?.getActiveWorkbook?.()?.isCellEditing?.()) return;
     const { rows, cols, tsv, html } = extractSelectionMatrix();
@@ -452,6 +666,8 @@ globalThis.__agyOfficeViewer = {
   getUniverAPI: () => univerAPI,
   getSelectionTsv: () => extractSelectionMatrix().tsv,
   getCurrentSelection: () => buildSelectionContext(),
+  flushPendingEdits: () => flushPendingEdits(),
+  getPendingEditCount: () => pendingEdits.size,
 };
 
 initCommonChrome({

@@ -20,7 +20,7 @@ Antigravity cannot preview Excel, Word, or PowerPoint files out of the box. Work
 
 2. **Desynchronized edits & version conflicts between external Office apps and Antigravity**
    - Edits made inside an external Office/WPS window are invisible to Antigravity, making it easy for both sides to overwrite each other.
-   - **With AGY Office**: Inspect and collaborate directly inside Antigravity (including Univer's full canvas spreadsheet for smooth range selection and clipboard copy). While a preview is open, active file watching keeps the sidebar synced with any external Office/WPS saves so both sides always look at the latest state.
+   - **With AGY Office**: Excel previews (powered by Univer) support **direct inline editing, paste, clear, and undo with ~200 ms incremental auto-save back to `.xlsx`** (plus `Cmd/Ctrl+S` manual save and automatic flush on blur or tab switch), so human edits and AI edits always build on the same latest file without overwriting each other. Active file watching also syncs any external Office/WPS saves in real time.
 
 3. **Localized edits rely on screenshots and manual coordinate descriptions**
    - Most real-world document edits are targeted: *"renumber these rows"*, *"condense these three paragraphs into one sentence"*, or *"update the title on slide 11"*. Describing locations via screenshots or typing cell/paragraph references is slow and error-prone.

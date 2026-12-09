@@ -5,6 +5,7 @@ import {
   mkdirSync,
   readdirSync,
   readFileSync,
+  renameSync,
   rmSync,
   statSync,
   watch,
@@ -626,6 +627,20 @@ class FileWatchHub {
     return { ok: true, refreshed: [...refreshedFiles], checked: checkedFiles.size };
   }
 
+  markSelfSaved(filePath, sig) {
+    const absPath = resolve(filePath);
+    if (!sig) return;
+    for (const sub of [...this.allSubs]) {
+      if (sub.closed || sub.filePath !== absPath) continue;
+      clearTimeout(sub.debounceTimer);
+      clearTimeout(sub.retryTimer);
+      sub.debounceTimer = null;
+      sub.retryTimer = null;
+      sub.lastSig = sig;
+    }
+    this.onFileChanged?.(absPath, sig);
+  }
+
   unsubscribe(sub) {
     if (!sub || sub.closed) return;
     sub.closed = true;
@@ -663,6 +678,101 @@ class FileWatchHub {
     }
     this.dirEntries.clear();
   }
+}
+
+const excelWriteQueues = new Map();
+let cachedExcelJS = null;
+
+async function getExcelJS() {
+  if (!cachedExcelJS) {
+    const mod = await import('exceljs');
+    cachedExcelJS = mod.default || mod;
+  }
+  return cachedExcelJS;
+}
+
+function enqueueExcelWrite(filePath, task) {
+  const prev = excelWriteQueues.get(filePath) || Promise.resolve();
+  const next = prev.catch(() => {}).then(task);
+  excelWriteQueues.set(filePath, next);
+  next.finally(() => {
+    if (excelWriteQueues.get(filePath) === next) excelWriteQueues.delete(filePath);
+  });
+  return next;
+}
+
+function coerceExcelCellInput(rawVal, existingVal) {
+  if (rawVal === null || rawVal === undefined || rawVal === '') return null;
+  if (typeof rawVal === 'number' || typeof rawVal === 'boolean') return rawVal;
+  const s = String(rawVal);
+  // Preserve leading-zero strings like "001" or multiline text as string; convert clean numbers
+  if (
+    typeof existingVal === 'number' &&
+    !/\s/.test(s) &&
+    !/^0\d/.test(s) &&
+    /^-?\d+(?:\.\d+)?$/.test(s)
+  ) {
+    const n = Number(s);
+    if (Number.isFinite(n)) return n;
+  }
+  return s;
+}
+
+async function saveExcelCellEdits(filePath, edits) {
+  const absPath = resolveLocalFilePath(filePath);
+  if (!absPath || !existsSync(absPath)) {
+    throw new Error('文件不存在');
+  }
+  if (!/\.(xlsx|xlsm)$/i.test(absPath)) {
+    const err = new Error('当前格式为只读预览，仅 .xlsx / .xlsm 支持自动保存');
+    err.readonly = true;
+    throw err;
+  }
+  if (!Array.isArray(edits) || !edits.length) {
+    return { ok: true, saved: 0 };
+  }
+
+  return enqueueExcelWrite(absPath, async () => {
+    const ExcelJS = await getExcelJS();
+    const wb = new ExcelJS.Workbook();
+    await wb.xlsx.readFile(absPath);
+
+    let applied = 0;
+    for (const item of edits) {
+      const ref = String(item?.ref || '').trim().toUpperCase();
+      if (!/^[A-Z]{1,3}\d{1,7}$/.test(ref)) continue;
+      const sheetName = String(item?.sheetName || '');
+      const ws = sheetName ? wb.getWorksheet(sheetName) : wb.worksheets[0];
+      if (!ws) continue;
+      const cell = ws.getCell(ref);
+      const rawFormula = typeof item?.f === 'string' ? item.f.trim() : '';
+      if (rawFormula) {
+        cell.value = { formula: rawFormula.replace(/^=/, ''), result: item.v ?? undefined };
+      } else {
+        cell.value = coerceExcelCellInput(item?.v, cell.value);
+      }
+      applied += 1;
+    }
+
+    const tmpPath = `${absPath}.agy-save-${Date.now()}-${Math.random().toString(16).slice(2, 6)}.xlsx`;
+    await wb.xlsx.writeFile(tmpPath);
+    renameSync(tmpPath, absPath);
+
+    // Drop stale in-memory doc cache entries for this file
+    for (const [k, entry] of [...memDocCache.entries()]) {
+      if (entry?.result?.filePath === absPath) memDocCache.delete(k);
+    }
+
+    const sig = readFileSignature(absPath);
+    return {
+      ok: true,
+      filePath: absPath,
+      saved: applied,
+      mtimeMs: sig?.mtimeMs || Date.now(),
+      size: sig?.size || 0,
+      sig,
+    };
+  });
 }
 
 // ---------- Local HTTP Server ----------
@@ -729,9 +839,9 @@ export async function startLocalServer({
       }
 
       let bodyData = null;
-      if (req.method === 'POST' && (pathname === '/api/action' || pathname === '/api/refresh')) {
+      if (req.method === 'POST' && (pathname === '/api/action' || pathname === '/api/refresh' || pathname === '/api/save-excel')) {
         try {
-          bodyData = await readJsonBody(req);
+          bodyData = await readJsonBody(req, pathname === '/api/save-excel' ? 2 * 1024 * 1024 : 64 * 1024);
         } catch (err) {
           sendJson(res, 400, { ok: false, error: err?.message || 'Bad Request' });
           return;
@@ -891,6 +1001,30 @@ export async function startLocalServer({
           if (resolved) targetFiles = [resolved];
         }
         sendJson(res, 200, watchHub.refreshFiles(targetFiles, { force: Boolean(bodyData?.force) }));
+        return;
+      }
+
+      if (req.method === 'POST' && pathname === '/api/save-excel') {
+        const rawFile = bodyData?.file || bodyData?.uri || '';
+        const edits = Array.isArray(bodyData?.edits) ? bodyData.edits : [];
+        try {
+          const saved = await saveExcelCellEdits(rawFile, edits);
+          if (saved.sig && saved.filePath) {
+            watchHub.markSelfSaved(saved.filePath, saved.sig);
+          }
+          sendJson(res, 200, {
+            ok: true,
+            saved: saved.saved,
+            mtimeMs: saved.mtimeMs,
+            size: saved.size,
+          });
+        } catch (err) {
+          sendJson(res, err?.readonly ? 409 : 400, {
+            ok: false,
+            readonly: Boolean(err?.readonly),
+            error: err?.message || '保存失败',
+          });
+        }
         return;
       }
 
