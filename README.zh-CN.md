@@ -83,14 +83,14 @@ flowchart LR
 
 **macOS / Linux：**
 ```bash
-git clone https://github.com/windyrua/agy-office.git ~/.gemini/config/plugins/agy-office
+git clone https://github.com/ByteTaichi/agy-office.git ~/.gemini/config/plugins/agy-office
 cd ~/.gemini/config/plugins/agy-office
 npm run setup
 ```
 
 **Windows (PowerShell)：**
 ```powershell
-git clone https://github.com/windyrua/agy-office.git "$env:USERPROFILE\.gemini\config\plugins\agy-office"
+git clone https://github.com/ByteTaichi/agy-office.git "$env:USERPROFILE\.gemini\config\plugins\agy-office"
 cd "$env:USERPROFILE\.gemini\config\plugins\agy-office"
 npm run setup
 ```

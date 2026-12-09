@@ -3,11 +3,11 @@
   "displayName": "AGY Office",
   "version": "1.0.0",
   "author": {
-    "name": "windyrua",
-    "url": "https://github.com/windyrua"
+    "name": "ByteTaichi",
+    "url": "https://github.com/ByteTaichi"
   },
-  "homepage": "https://github.com/windyrua/agy-office",
-  "repository": "https://github.com/windyrua/agy-office",
+  "homepage": "https://github.com/ByteTaichi/agy-office",
+  "repository": "https://github.com/ByteTaichi/agy-office",
   "description": "Right-sidebar live preview, auto-refresh, and human-AI co-editing (selection-to-chat context) for Excel (.xlsx/.xls/.ods), Word (.docx/.doc/.odt), and PowerPoint (.pptx/.ppt/.odp) in Antigravity — powered by Univer, docx-preview, and zero-idle-port architecture.",
   "logo": "assets/logo.svg",
   "suggestedPrompts": [
