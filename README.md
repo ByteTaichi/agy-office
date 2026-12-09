@@ -117,6 +117,7 @@ npm run build:viewer
 agy-office/
 ├── plugin.json                        # Antigravity plugin manifest
 ├── hooks.json                         # PreInvocation + PostToolUse hooks
+├── rules/AGENTS.md                    # Fast-path co-editing instructions
 ├── assets/logo.svg                    # Plugin icon
 ├── scripts/
 │   ├── setup.mjs                      # Cross-platform dependency install & build

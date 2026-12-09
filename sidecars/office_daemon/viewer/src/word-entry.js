@@ -26,33 +26,127 @@ let zoomLevel = 1;
 let outlineVisible = false;
 let lastSelection = null;
 
-function matchParagraph(selectedText) {
-  const cleanSel = String(selectedText || '').replace(/\s+/g, ' ').trim();
-  const paragraphs = Array.isArray(currentDoc?.paragraphs) ? currentDoc.paragraphs : [];
-  const headings = Array.isArray(currentDoc?.headings) ? currentDoc.headings : [];
-  if (!cleanSel || !paragraphs.length) return { locationLabel: '正文选区', heading: '', paragraphText: cleanSel };
+function normalizeText(s) {
+  return String(s || '').replace(/\s+/g, ' ').trim();
+}
 
-  const probe = cleanSel.slice(0, 60);
-  const matched = [];
-  for (const p of paragraphs) {
-    const normP = String(p.text || '').replace(/\s+/g, ' ').trim();
-    if (!normP) continue;
-    // Match if paragraph contains selection probe, or (for multi-paragraph selection) selection contains a substantial paragraph (>= 8 chars)
-    if (normP.includes(probe) || (normP.length >= 8 && cleanSel.includes(normP))) {
-      matched.push(p);
+function tagDomParagraphIndices() {
+  const paragraphs = Array.isArray(currentDoc?.paragraphs) ? currentDoc.paragraphs : [];
+  if (!paragraphs.length) return;
+  const domParas = [...dom.wordCanvas.querySelectorAll('p')];
+  let cursor = 0;
+
+  for (const el of domParas) {
+    const normDom = normalizeText(el.textContent);
+    if (!normDom) continue;
+    const probeDom = normDom.slice(0, 28);
+
+    // Search forward in a bounded window to keep 1:1 document-order alignment
+    let found = -1;
+    const limit = Math.min(paragraphs.length, cursor + 15);
+    for (let i = cursor; i < limit; i++) {
+      const normP = normalizeText(paragraphs[i].text);
+      if (normP === normDom || (probeDom.length >= 4 && normP.startsWith(probeDom)) || (normP.length >= 4 && normDom.startsWith(normP.slice(0, 28)))) {
+        found = i;
+        break;
+      }
+    }
+    if (found >= 0) {
+      el.dataset.agyParaIdx = String(paragraphs[found].index);
+      cursor = found + 1;
     }
   }
-  if (!matched.length) return { locationLabel: '正文选区', heading: '', paragraphText: cleanSel };
+}
 
-  const first = matched[0];
-  const last = matched[matched.length - 1];
-  const locationLabel = first.index === last.index ? `第 ${first.index} 段` : `第 ${first.index}–${last.index} 段`;
+function resolveHeadingForPara(paraIdx) {
+  const headings = Array.isArray(currentDoc?.headings) ? currentDoc.headings : [];
   let heading = '';
   for (const h of headings) {
-    if (h.paragraphIndex <= first.index) heading = h.text;
+    if (h.paragraphIndex <= paraIdx) heading = h.text;
     else break;
   }
-  return { locationLabel, heading, paragraphText: matched.slice(0, 4).map((p) => p.text).join('\n') };
+  return heading;
+}
+
+function matchParagraph(selectedText, selObj) {
+  const cleanSel = normalizeText(selectedText);
+  const paragraphs = Array.isArray(currentDoc?.paragraphs) ? currentDoc.paragraphs : [];
+  if (!cleanSel || !paragraphs.length) {
+    return { locationLabel: '正文选区', heading: '', paragraphText: cleanSel, startPara: 0, endPara: 0 };
+  }
+
+  // 1. Primary path: exact DOM range intersection (never falsely matches earlier table cells!)
+  if (selObj && selObj.rangeCount > 0) {
+    try {
+      const range = selObj.getRangeAt(0);
+      const tagged = dom.wordCanvas.querySelectorAll('p[data-agy-para-idx]');
+      const hitIndices = [];
+      for (const el of tagged) {
+        if (!range.intersectsNode(el)) continue;
+        // Verify the intersection actually contains non-whitespace characters from this <p>
+        const sub = range.cloneRange();
+        try {
+          if (sub.comparePoint(el, 0) < 0) sub.setStart(el, 0);
+          if (sub.comparePoint(el, el.childNodes.length) > 0) sub.setEnd(el, el.childNodes.length);
+        } catch {}
+        if (!normalizeText(sub.toString())) continue;
+        const idx = Number(el.dataset.agyParaIdx);
+        if (Number.isInteger(idx) && idx > 0) hitIndices.push(idx);
+      }
+      if (hitIndices.length) {
+        const startPara = hitIndices[0];
+        const endPara = hitIndices[hitIndices.length - 1];
+        const byIndex = new Map(paragraphs.map((p) => [p.index, p]));
+        const matched = hitIndices.map((i) => byIndex.get(i)).filter(Boolean);
+        const locationLabel = startPara === endPara ? `第 ${startPara} 段` : `第 ${startPara}–${endPara} 段`;
+        return {
+          locationLabel,
+          heading: resolveHeadingForPara(startPara),
+          paragraphText: matched.slice(0, 4).map((p) => p.text).join('\n'),
+          startPara,
+          endPara,
+        };
+      }
+    } catch {}
+  }
+
+  // 2. Fallback: contiguous paragraph window match based on selected lines
+  const selLines = String(selectedText || '').split(/\n+/).map(normalizeText).filter(Boolean);
+  const firstLine = selLines[0] || cleanSel;
+  const lastLine = selLines[selLines.length - 1] || firstLine;
+  const firstProbe = firstLine.slice(0, 40);
+  const lastProbe = lastLine.slice(0, 40);
+
+  let startIdx = -1;
+  for (let i = 0; i < paragraphs.length; i++) {
+    const normP = normalizeText(paragraphs[i].text);
+    if (normP.includes(firstProbe) || (firstProbe.length >= 6 && firstLine.includes(normP) && normP.length >= 6)) {
+      startIdx = i;
+      break;
+    }
+  }
+  if (startIdx < 0) {
+    return { locationLabel: '正文选区', heading: '', paragraphText: cleanSel, startPara: 0, endPara: 0 };
+  }
+  let endIdx = startIdx;
+  if (selLines.length > 1) {
+    for (let j = startIdx; j < Math.min(paragraphs.length, startIdx + selLines.length + 12); j++) {
+      const normP = normalizeText(paragraphs[j].text);
+      if (normP.includes(lastProbe) || (lastProbe.length >= 6 && lastLine.includes(normP) && normP.length >= 6)) {
+        endIdx = j;
+      }
+    }
+  }
+  const first = paragraphs[startIdx];
+  const last = paragraphs[endIdx];
+  const locationLabel = first.index === last.index ? `第 ${first.index} 段` : `第 ${first.index}–${last.index} 段`;
+  return {
+    locationLabel,
+    heading: resolveHeadingForPara(first.index),
+    paragraphText: paragraphs.slice(startIdx, Math.min(endIdx + 1, startIdx + 4)).map((p) => p.text).join('\n'),
+    startPara: first.index,
+    endPara: last.index,
+  };
 }
 
 function captureSelection() {
@@ -64,13 +158,15 @@ function captureSelection() {
     return null;
   }
 
-  const matched = matchParagraph(text);
+  const matched = matchParagraph(text, selObj);
   const clipped = text.length > 3500 ? `${text.slice(0, 3500)}…` : text;
   const payload = {
     kind: 'word',
     filePath: currentDoc.filePath,
     fileName: currentDoc.fileName,
     locationLabel: matched.locationLabel,
+    startPara: matched.startPara || 0,
+    endPara: matched.endPara || 0,
     heading: matched.heading,
     selectedText: clipped,
     paragraphText: matched.paragraphText,
@@ -88,7 +184,7 @@ function scheduleWordSelectionSync() {
     wordSelTimer = null;
     const sel = captureSelection();
     if (sel) postSelectionToParent(sel);
-  }, 60);
+  }, 25);
 }
 
 // Listen on document so dragging into page margins or double-clicking a word ALWAYS updates selection!
@@ -192,6 +288,7 @@ async function loadData({ force = false, isAutoRefresh = false } = {}) {
       breakPages: true,
       useBase64URL: true,
     });
+    tagDomParagraphIndices();
     applyZoom();
     renderOutline(res);
     hideOverlay();

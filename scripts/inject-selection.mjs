@@ -53,17 +53,21 @@ function formatExcelPrompt(sel) {
     lines.push('- 选中单元格内容：（空单元格）');
   }
   lines.push(
-    `极速修改工具（推荐一步完成、保留原格式并毫秒自动刷新）：node "${OFFICE_EDIT_BIN}" excel "${sel.filePath}" --sheet "${sel.sheetName}" --set '[{"ref":"A2","v":"新值"}]'`
+    `极速一步修改命令（保留原格式并毫秒自动刷新，支持多格批量 JSON 或 --stdin）：`,
+    `node "${OFFICE_EDIT_BIN}" excel "${sel.filePath}" --sheet "${sel.sheetName}" --set '[{"ref":"A2","v":"新值"}]'`,
+    '执行要求：若用户要求修改/重排/清空选中单元格，直接用上述 1 条命令一步完成；不要读取 office-edit.mjs 源码、不要手写探测脚本、返回 ok:true 后无需二次回读验证。若当前消息与该文档无关请忽略。'
   );
-  lines.push('说明：若用户提到“选中的”“这几格”“这里”等，优先用上述一步命令直接修改（无需先写探测脚本）；若当前消息与该文档无关，请忽略。');
   return lines.join('\n');
 }
 
 function formatWordPrompt(sel) {
+  const startPara = Number(sel.startPara || 0);
+  const endPara = Number(sel.endPara || 0);
+  const isMultiPara = startPara > 0 && endPara > startPara;
   const lines = [
     '[右侧 Word 预览当前划选上下文（人机双写联动）]',
     `- 文件路径：${sel.filePath}`,
-    `- 选中位置：${sel.locationLabel || '正文选区'}`,
+    `- 选中位置：${sel.locationLabel || '正文选区'}${startPara > 0 ? `（非空段索引 ${startPara}${endPara > startPara ? `-${endPara}` : ''}，已精确排除上方无关表格）` : ''}`,
   ];
   if (sel.heading) {
     lines.push(`- 所属章节标题：${sel.heading}`);
@@ -71,14 +75,29 @@ function formatWordPrompt(sel) {
   if (sel.selectedText) {
     lines.push(`- 用户精确划选文本：\n${String(sel.selectedText).split('\n').map((l) => `  > ${l}`).join('\n')}`);
   }
-  if (sel.paragraphText && sel.paragraphText !== sel.selectedText) {
+  if (!isMultiPara && sel.paragraphText && sel.paragraphText !== sel.selectedText) {
     lines.push(`- 所在完整段落：\n  ${String(sel.paragraphText).slice(0, 1200)}`);
   }
+
+  if (isMultiPara) {
+    lines.push(
+      `极速一步修改命令（支持多段缩写/润色/合并/删除，自动沿用原字体/字号/段距、支持 **加粗** 语法、内置 xml:space="preserve"、保护图片并毫秒自动刷新）：`,
+      `node "${OFFICE_EDIT_BIN}" word "${sel.filePath}" --replace-paras ${startPara}-${endPara} --stdin <<'EOF'\n第一段改写内容（支持 **加粗**）\n\n第二段改写内容\nEOF`
+    );
+  } else {
+    const paraFlag = startPara > 0 ? ` --para ${startPara}` : '';
+    lines.push(
+      `极速一步修改命令（自动保留原字体样式、内置 xml:space="preserve" 并毫秒自动刷新）：`,
+      `- 局部替换：node "${OFFICE_EDIT_BIN}" word "${sel.filePath}"${paraFlag} --replace "原文片段" --with "改后文本"`,
+      startPara > 0
+        ? `- 整段重写/删除（支持 **加粗**，空串即删除）：node "${OFFICE_EDIT_BIN}" word "${sel.filePath}" --replace-paras ${startPara} --with "新段落"`
+        : ''
+    );
+  }
   lines.push(
-    `极速修改工具（推荐一步完成、保留原字体格式并毫秒自动刷新）：node "${OFFICE_EDIT_BIN}" word "${sel.filePath}" --replace "原文片段" --with "改后文本"`
+    '执行要求：若用户要求修改/缩写/润色/扩写/删除选中内容，直接执行上述 1 条命令一步完成！严禁先读 office-edit.mjs 源码、严禁自行解包 docx 读 XML 或手写 JSZip 脚本、返回 {"ok":true} 后直接回复用户无需二次回读验证。若当前消息与该文档无关请忽略。'
   );
-  lines.push('说明：若用户要求修改、润色、扩写或删除“选中这段/这里/这句话”，优先用上述一步命令直接修改；若无关请忽略。');
-  return lines.join('\n');
+  return lines.filter(Boolean).join('\n');
 }
 
 function formatPptPrompt(sel) {
@@ -106,9 +125,11 @@ function formatPptPrompt(sel) {
   }
   const firstSlideNum = slideNums[0] || 1;
   lines.push(
-    `极速修改工具（推荐一步完成、保留原排版样式并增量秒刷）：node "${OFFICE_EDIT_BIN}" ppt "${sel.filePath}" --slide ${firstSlideNum} --replace "原文本" --with "新文本"`
+    `极速一步修改命令（保留原排版样式并单页增量秒刷）：`,
+    `- 单处修改：node "${OFFICE_EDIT_BIN}" ppt "${sel.filePath}" --slide ${firstSlideNum} --replace "原文本" --with "新文本"`,
+    `- 多处/多页批量：node "${OFFICE_EDIT_BIN}" ppt "${sel.filePath}" --slide ${firstSlideNum} --edits '[{"replace":"原1","with":"新1"},{"replace":"原2","with":"新2"}]'`,
+    '执行要求：直接用上述 1 条命令一步完成；不要读 office-edit.mjs 源码、不要手写 XML 探测脚本、返回 ok:true 后无需二次回读验证。若当前消息与该文档无关请忽略。'
   );
-  lines.push('说明：若用户要求修改“这一页/选中的几页/这里”，优先用上述一步命令直接修改（无需先写脚本读取 XML）；若无关请忽略。');
   return lines.join('\n');
 }
 
